@@ -7,7 +7,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, LogInfo, OpaqueFunction
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import EnvironmentVariable, LaunchConfiguration
 from launch_ros.actions import Node
 
 
@@ -28,7 +28,21 @@ def launch_mapping(context):
     camera_namespace = 'camera'
     camera_name = 'camera'
     camera_topic = f'/{camera_namespace}/{camera_name}'
+    record = LaunchConfiguration('record').perform(context) == 'true'
+    output = Path(__file__).resolve().parent / 'output'
+    output.mkdir(exist_ok=True)
+    run = Path(mkdtemp(prefix=datetime.now().strftime('run_%Y%m%d_%H%M%S_'), dir=output))
+    database = str(run / 'rtabmap.db')
     actions = []
+    if record:
+        recorder = Path(__file__).resolve().parents[1] / 'scripts' / 'slam_recording.py'
+        actions += [
+            LogInfo(msg=f'录制目录 {run / "bag"}'),
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(str(recorder)),
+                launch_arguments={'capture_run': str(run)}.items(),
+            ),
+        ]
     if LaunchConfiguration('start_camera').perform(context) == 'true':
         actions.append(Node(
             package='realsense2_camera',
@@ -47,14 +61,11 @@ def launch_mapping(context):
                 'depth_module.depth_profile': '640x480x15',
                 'depth_module.emitter_enabled': 1,
                 'align_depth.enable': True,
+                'pointcloud.enable': record,
                 'enable_sync': True,
             }],
         ))
 
-    output = Path(__file__).resolve().parent / 'output'
-    output.mkdir(exist_ok=True)
-    run = Path(mkdtemp(prefix=datetime.now().strftime('run_%Y%m%d_%H%M%S_'), dir=output))
-    database = str(run / 'rtabmap.db')
     return actions + [
         LogInfo(msg=f'RTAB-Map 数据库路径：{database}'),
         IncludeLaunchDescription(mapping_launch, launch_arguments={
@@ -84,6 +95,8 @@ def launch_mapping(context):
 
 def generate_launch_description():
     return LaunchDescription([
+        DeclareLaunchArgument('record', default_value=EnvironmentVariable('SLAM_RECORD', default_value='true'),
+                              choices=['true', 'false'], description='Record camera, cloud and SLAM topics.'),
         DeclareLaunchArgument('start_camera', default_value='true', choices=['true', 'false'],
                               description='Start the RealSense D435i driver.'),
         DeclareLaunchArgument('show_viewer', default_value='true', choices=['true', 'false'],

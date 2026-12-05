@@ -288,7 +288,12 @@ int main(int argc, char **argv)
     rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_img1 = NULL;
     if(STEREO)
     {
-        sub_img1 = n->create_subscription<sensor_msgs::msg::Image>(USE_DEPTH ? DEPTH_TOPIC : IMAGE1_TOPIC, rclcpp::QoS(rclcpp::KeepLast(30)).best_effort(), img1_callback);
+        // Each depth image is needed to match its infrared frame. D435i publishes depth reliably.
+        rclcpp::QoS image1_qos(30);
+        image1_qos.reliability(USE_DEPTH ? rclcpp::ReliabilityPolicy::Reliable
+                                       : rclcpp::ReliabilityPolicy::BestEffort);
+        sub_img1 = n->create_subscription<sensor_msgs::msg::Image>(
+            USE_DEPTH ? DEPTH_TOPIC : IMAGE1_TOPIC, image1_qos, img1_callback);
     }
     
     auto sub_restart = n->create_subscription<std_msgs::msg::Bool>("/vins_restart", rclcpp::QoS(rclcpp::KeepLast(100)), restart_callback);

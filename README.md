@@ -72,6 +72,24 @@ VINS 启动器在 `vins_ws/output/run_*/` 生成本轮配置和输出目录，�
 
 RTAB-Map 使用 Humble 软件包。安装依赖后，接入相机，在仓库根目录运行 `./rtabmap_ws/start.sh`。启动参数、可视化和轨迹导出见 [RTAB-Map 运行说明](rtabmap_ws/README.md)。
 
+## 采集场景重建数据
+
+三个 `start.sh` 默认随 SLAM 录制彩色图、深度、相机观测点云、标定、TF 和 SLAM 输出。按 `Ctrl+C` 结束后，从终端打印的本轮目录导出 PNG、PLY 和按时间戳配对的彩色相机位姿。
+
+```bash
+source /opt/ros/humble/setup.bash
+python3 scripts/export_slam.py /本轮输出目录
+```
+
+VINS-Fusion 首次使用前需运行 `./vins_ws/build.sh` 编译带图像时间戳的相机位姿输出。数据目录、深度单位、位姿约定和 3DGS 使用方法见 [场景重建录制](docs/SCENE_RECORDING.md)。
+
+## VINS-Fusion 接入飞控
+
+本机飞控运行 PX4，通过 uXRCE-DDS 向 `/fmu/in/vehicle_visual_odometry` 接收 VINS 的机体位姿。运行时可同时录制相机数据和桥接输出。 [PX4 接入说明](docs/PX4_VINS.md)
+
+运行 ArduPilot 的设备可通过 MAVLink 2 接收视觉位姿。 [ArduPilot 接入说明](docs/ARDUPILOT_VINS.md)
+
+
 ## 仓库内容
 
 - `orb3_ws/`：本地 ROS 2 接口、独立后端、运行脚本和标定复用配置；核心依赖按已验证 SHA 下载。

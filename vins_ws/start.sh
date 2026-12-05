@@ -10,4 +10,8 @@ mkdir -p "$WS/output"
 RUN_DIR="$(mktemp -d "$WS/output/run_$(date +%Y%m%d_%H%M%S)_XXXXXX")"
 CONFIG="$(python3 "$WS/tools/prepare_runtime.py" --run-dir "$RUN_DIR")"
 echo "本轮输出：$RUN_DIR"
-exec ros2 run vins vins_node "$CONFIG" "$@"
+LAUNCH=(ros2 run)
+if [[ "${SLAM_RECORD:-true}" != false ]]; then
+  LAUNCH=(/usr/bin/python3 "$WS/../scripts/slam_recording.py" vins "$RUN_DIR")
+fi
+exec "${LAUNCH[@]}" vins vins_node "$CONFIG" "$@"

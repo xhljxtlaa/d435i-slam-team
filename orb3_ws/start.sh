@@ -22,7 +22,11 @@ export LD_LIBRARY_PATH="$WS/deps/lib:$WS/vendor/ORB_SLAM3/lib:$WS/vendor/ORB_SLA
 RUN_DIR="$(mktemp -d "$WS/logs/run_$(date +%Y%m%d_%H%M%S)_XXXXXX")"
 /usr/bin/python3 "$WS/tools/capture_config.py" --output "$RUN_DIR/camera.yaml" "${PROFILE_ARGS[@]}"
 echo "输出目录：$RUN_DIR"
-exec ros2 run d435i_orb3 orb3_node --ros-args \
+LAUNCH=(ros2 run)
+if [[ "${SLAM_RECORD:-true}" != false ]]; then
+  LAUNCH=(/usr/bin/python3 "$WS/../scripts/slam_recording.py" orb3 "$RUN_DIR")
+fi
+exec "${LAUNCH[@]}" d435i_orb3 orb3_node --ros-args \
   -p mode:="$MODE" -p settings:="$RUN_DIR/camera.yaml" \
   -p vocabulary:="$WS/vendor/ORB_SLAM3/Vocabulary/ORBvoc.txt" \
   -p output_dir:="$RUN_DIR" -p viewer:="$VIEWER" \

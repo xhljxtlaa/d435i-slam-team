@@ -16,6 +16,7 @@ rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pub_path;
 rclcpp::Publisher<sensor_msgs::msg::PointCloud>::SharedPtr pub_point_cloud, pub_margin_cloud;
 rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr pub_key_poses;
 rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_camera_pose;
+rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr pub_current_camera_pose;
 rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_camera_pose_visual;
 nav_msgs::msg::Path path;
 rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr pub_estimator_reset;
@@ -43,6 +44,7 @@ void registerPub(rclcpp::Node::SharedPtr n)
     pub_margin_cloud = n->create_publisher<sensor_msgs::msg::PointCloud>("margin_cloud", 1000);
     pub_key_poses = n->create_publisher<visualization_msgs::msg::Marker>("key_poses", 1000);
     pub_camera_pose = n->create_publisher<nav_msgs::msg::Odometry>("camera_pose", 1000);
+    pub_current_camera_pose = n->create_publisher<geometry_msgs::msg::PoseStamped>("/vins/current_camera_pose", 10);
     pub_camera_pose_visual = n->create_publisher<visualization_msgs::msg::MarkerArray>("camera_pose_visual", 1);
     pub_keyframe_pose = n->create_publisher<nav_msgs::msg::Odometry>("keyframe_pose", 1000);
     pub_keyframe_point = n->create_publisher<sensor_msgs::msg::PointCloud>("keyframe_point", 1000);
@@ -172,6 +174,21 @@ void pubOdometry(const Estimator &estimator, const std_msgs::msg::Header &header
         odometry.twist.twist.linear.y = estimator.Vs[WINDOW_SIZE].y();
         odometry.twist.twist.linear.z = estimator.Vs[WINDOW_SIZE].z();
         pub_odometry->publish(odometry);
+
+        // Use the same window slot and image timestamp as the optimized body odometry.
+        const auto &Rwb = estimator.Rs[WINDOW_SIZE];
+        const Vector3d Pwc = estimator.Ps[WINDOW_SIZE] + Rwb * estimator.tic[0];
+        const Quaterniond Qwc(Rwb * estimator.ric[0]);
+        geometry_msgs::msg::PoseStamped camera_pose;
+        camera_pose.header = odometry.header;
+        camera_pose.pose.position.x = Pwc.x();
+        camera_pose.pose.position.y = Pwc.y();
+        camera_pose.pose.position.z = Pwc.z();
+        camera_pose.pose.orientation.x = Qwc.x();
+        camera_pose.pose.orientation.y = Qwc.y();
+        camera_pose.pose.orientation.z = Qwc.z();
+        camera_pose.pose.orientation.w = Qwc.w();
+        pub_current_camera_pose->publish(camera_pose);
 
         geometry_msgs::msg::PoseStamped pose_stamped;
         pose_stamped.header = header;

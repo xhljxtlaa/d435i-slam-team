@@ -1,0 +1,10 @@
+vins_ardupilot_bridge:
+  ros__parameters:
+    # Preview example for level, forward-facing D435i. Measure both values on the rig.
+    fcu_position_imu_m: [0.0, 0.0, 0.0]
+    fcu_to_imu_q_xyzw: [-0.5, -0.5, -0.5, 0.5]
+    world_yaw_offset_deg: 0.0
+    connection: ""
+    baud: 115200
+    system_id: 1
+    max_sample_age_sec: 0.25
