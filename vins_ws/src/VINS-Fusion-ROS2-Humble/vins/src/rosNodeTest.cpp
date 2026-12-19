@@ -75,7 +75,7 @@ cv::Mat getImageFromMsg(const sensor_msgs::msg::Image::ConstPtr &img_msg)
 // extract images with same timestamp from two topics
 void sync_process()
 {
-    while(1)
+    while(rclcpp::ok())
     {
         if(STEREO)
         {
@@ -288,7 +288,12 @@ int main(int argc, char **argv)
     rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_img1 = NULL;
     if(STEREO)
     {
-        sub_img1 = n->create_subscription<sensor_msgs::msg::Image>(USE_DEPTH ? DEPTH_TOPIC : IMAGE1_TOPIC, rclcpp::QoS(rclcpp::KeepLast(30)).best_effort(), img1_callback);
+        // Each depth image is needed to match its infrared frame. D435i publishes depth reliably.
+        rclcpp::QoS image1_qos(30);
+        image1_qos.reliability(USE_DEPTH ? rclcpp::ReliabilityPolicy::Reliable
+                                       : rclcpp::ReliabilityPolicy::BestEffort);
+        sub_img1 = n->create_subscription<sensor_msgs::msg::Image>(
+            USE_DEPTH ? DEPTH_TOPIC : IMAGE1_TOPIC, image1_qos, img1_callback);
     }
     
     auto sub_restart = n->create_subscription<std_msgs::msg::Bool>("/vins_restart", rclcpp::QoS(rclcpp::KeepLast(100)), restart_callback);
@@ -297,6 +302,21 @@ int main(int argc, char **argv)
 
     std::thread sync_thread{sync_process};
     rclcpp::spin(n);
+
+    rclcpp::shutdown();
+    if (sync_thread.joinable())
+        sync_thread.join();
+
+    // Release ROS entities while their node/context objects are still alive.
+    sub_imu.reset();
+    sub_feature.reset();
+    sub_img0.reset();
+    sub_img1.reset();
+    sub_restart.reset();
+    sub_imu_switch.reset();
+    sub_cam_switch.reset();
+    shutdownPub();
+    n.reset();
 
     return 0;
 }

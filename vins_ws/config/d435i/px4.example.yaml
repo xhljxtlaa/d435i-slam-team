@@ -1,0 +1,10 @@
+vins_px4_bridge:
+  ros__parameters:
+    # Preview example: D435i lens/optical +Z points horizontally toward aircraft nose;
+    # the camera's top side faces the aircraft top (the lens does not point skyward).
+    # Approximate mount offset from the reported geometry; refine with direct measurement.
+    fcu_position_imu_m: [0.0, 0.01, -0.10]
+    fcu_to_imu_q_xyzw: [-0.5, -0.5, -0.5, 0.5]
+    world_yaw_offset_deg: 0.0
+    max_sample_age_sec: 0.25
+    send_to_px4: false

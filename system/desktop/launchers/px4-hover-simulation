@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+cd /home/he/d435i-slam-team || exit 1
+bash simulation/task1/run_hover_once.sh --gui
+status=$?
+if [[ -t 0 ]]; then
+  if [[ "$status" -eq 0 ]]; then
+    echo '单次悬停仿真已结束，结果目录见上方。'
+  else
+    echo '仿真未正常完成，请查看上方错误信息。'
+  fi
+  read -r -p '按回车关闭窗口。' _
+fi
+exit "$status"

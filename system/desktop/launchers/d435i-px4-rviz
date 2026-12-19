@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+WS=/home/he/d435i-slam-team/vins_ws
+export ROS_DOMAIN_ID=32
+export ROS_LOCALHOST_ONLY=0
+LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/d435i-rviz"
+mkdir -p "$LOG_DIR"
+
+# Restart the display node so both paths begin with the current observation.
+(
+    flock -x 9
+    mapfile -t observer_pids < <(pgrep -u "$UID" -f '^/usr/bin/python3 /home/he/d435i-slam-team/vins_ws/tools/px4_observe.py( |$)' || true)
+    if ((${#observer_pids[@]})); then
+        kill -INT "${observer_pids[@]}" 2>/dev/null || true
+        for observer_pid in "${observer_pids[@]}"; do
+            for attempt in {1..30}; do
+                if ! kill -0 "$observer_pid" 2>/dev/null; then
+                    break
+                fi
+                sleep 0.1
+            done
+            if kill -0 "$observer_pid" 2>/dev/null; then
+                notify-send '轨迹窗口启动失败' '轨迹显示节点未退出，请关闭实时监控窗口后重试。'
+                exit 1
+            fi
+        done
+    fi
+    nohup "$WS/start_px4_observer.sh" >> "$LOG_DIR/observer.log" 2>&1 < /dev/null 9>&- &
+) 9> "$LOG_DIR/observer.lock"
+
+set +u
+source /opt/ros/humble/setup.bash
+set -u
+exec rviz2 -d /home/he/.config/d435i-rviz/compare.rviz >> "$LOG_DIR/rviz.log" 2>&1

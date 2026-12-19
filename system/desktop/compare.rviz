@@ -1,0 +1,101 @@
+Panels:
+- Class: rviz_common/Displays
+  Name: Displays
+Visualization Manager:
+  Class: ''
+  Displays:
+  - Class: rviz_default_plugins/Grid
+    Name: 1 m grid
+    Enabled: true
+    Value: true
+    Alpha: 0.45
+    Cell Size: 1
+    Plane: XY
+    Plane Cell Count: 24
+    Reference Frame: <Fixed Frame>
+  - Class: rviz_default_plugins/Axes
+    Name: ENU axes (X east / Y north / Z up)
+    Enabled: true
+    Value: true
+    Length: 0.65
+    Radius: 0.018
+    Reference Frame: <Fixed Frame>
+  - Class: rviz_default_plugins/Path
+    Name: VINS body path (blue)
+    Enabled: true
+    Value: true
+    Alpha: 1
+    Buffer Length: 1
+    Color: 46; 150; 255
+    Line Style: Billboards
+    Line Width: 0.009
+    Pose Style: None
+    Topic:
+      Depth: 1
+      Durability Policy: Transient Local
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /vins/path_enu
+  - Class: rviz_default_plugins/Path
+    Name: PX4 local path (red)
+    Enabled: true
+    Value: true
+    Alpha: 0.85
+    Buffer Length: 1
+    Color: 250; 80; 73
+    Line Style: Billboards
+    Line Width: 0.013
+    Pose Style: None
+    Topic:
+      Depth: 1
+      Durability Policy: Transient Local
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /px4/path
+  - Class: rviz_default_plugins/Image
+    Name: D435i left infrared
+    Enabled: true
+    Value: true
+    Topic:
+      Depth: 2
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /camera/camera/infra1/image_rect_raw
+  - Class: rviz_default_plugins/MarkerArray
+    Name: Earlier trajectory segments
+    Enabled: true
+    Value: true
+    Topic:
+      Depth: 1
+      Durability Policy: Transient Local
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /flight/path_history
+  Enabled: true
+  Global Options:
+    Background Color: 24; 32; 43
+    Fixed Frame: flight_enu
+    Frame Rate: 20
+  Name: root
+  Tools:
+  - Class: rviz_default_plugins/Interact
+  - Class: rviz_default_plugins/MoveCamera
+  - Class: rviz_default_plugins/Select
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Name: ENU 3D
+      Distance: 5.5
+      Focal Point:
+        X: 0
+        Y: 0
+        Z: 0
+      Pitch: 0.65
+      Yaw: 0.8
+      Target Frame: <Fixed Frame>
+Window Geometry:
+  Height: 920
+  Width: 1460
+  X: 45
+  Y: 45

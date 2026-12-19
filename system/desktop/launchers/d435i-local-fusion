@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+mode="${1:-start}"
+if [[ "$mode" == start ]]; then
+  exec /usr/bin/python3 /home/he/d435i-slam-team/tools/local_fusion.py start
+fi
+/usr/bin/python3 /home/he/d435i-slam-team/tools/local_fusion.py "$mode"
+status=$?
+if [[ "$mode" != start && -t 0 ]]; then
+  read -r -p '按回车关闭窗口。' _
+fi
+exit "$status"

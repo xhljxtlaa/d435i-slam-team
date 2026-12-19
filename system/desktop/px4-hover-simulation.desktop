@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=单次悬停仿真（Gazebo＋QGC）
+Comment=打开Gazebo三维和QGC，自动起飞至0.5米，观察60秒后降落上锁；仅本机SITL仿真
+Exec=/home/he/.local/bin/px4-hover-simulation
+TryExec=/home/he/.local/bin/px4-hover-simulation
+Path=/home/he/d435i-slam-team
+Icon=applications-engineering
+Terminal=true
+Categories=Science;Education;

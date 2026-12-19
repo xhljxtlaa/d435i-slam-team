@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=停止本机 D435i-PX4 融合
+Comment=停止本次一键启动的本机融合链路
+Exec=/home/he/.local/bin/d435i-local-fusion stop
+TryExec=/home/he/.local/bin/d435i-local-fusion
+Icon=process-stop
+Terminal=true
+Categories=Science;Robotics;

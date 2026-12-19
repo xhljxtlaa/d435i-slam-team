@@ -1,4 +1,6 @@
-enable_color: false
+enable_color: true
+rgb_camera.color_profile: 640x480x30
+pointcloud.enable: true
 enable_depth: true
 enable_infra1: true
 enable_infra2: false
