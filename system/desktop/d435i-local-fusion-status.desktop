@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=本机 D435i-PX4 融合状态
+Comment=查看一键融合管理进程及日志位置
+Exec=/home/he/.local/bin/d435i-local-fusion status
+TryExec=/home/he/.local/bin/d435i-local-fusion
+Icon=utilities-system-monitor
+Terminal=true
+Categories=Science;Robotics;

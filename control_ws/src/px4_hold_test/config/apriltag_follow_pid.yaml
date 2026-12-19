@@ -1,0 +1,16 @@
+px4_experiment:
+  ros__parameters:
+    enable_commands: false
+    target_height_m: 0.5
+    tag_family: tag36h11
+    tag_id: 1
+    tag_size_m: 0.168  # Must match the measured outer black square edge, in metres.
+    tag_camera_frame: camera_infra1_optical_frame
+    follow_distance_m: 1.0
+    tag_timeout_s: 0.5
+    tag_loss_grace_s: 1.0
+    max_horizontal_speed_mps: 0.3
+    max_vertical_speed_mps: 0.2
+    pid_kp: [0.45, 0.35, 0.25]  # forward, right, down; NOT NED axes
+    pid_ki: [0.0, 0.0, 0.0]
+    pid_kd: [0.05, 0.04, 0.03]

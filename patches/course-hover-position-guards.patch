@@ -1,0 +1,506 @@
+--- a/IARC_dev/ros2_ws/src/px4_hold_test/src/px4_position_hold_guarded.cpp
++++ b/IARC_dev/ros2_ws/src/px4_hold_test/src/px4_position_hold_guarded.cpp
+@@ -14,6 +14,9 @@
+ #include "px4_msgs/msg/trajectory_setpoint.hpp"
+ #include "px4_msgs/msg/vehicle_command.hpp"
+ #include "px4_msgs/msg/vehicle_local_position.hpp"
++#include "px4_msgs/msg/vehicle_status.hpp"
++#include "px4_msgs/msg/vehicle_land_detected.hpp"
++#include <stdexcept>
+ #include "rclcpp/rclcpp.hpp"
+ 
+ using std::placeholders::_1;
+@@ -30,7 +33,15 @@
+     required_stable_samples_ = static_cast<int>(std::max<int64_t>(5, declare_parameter<int64_t>("required_stable_samples", 40)));
+     max_initial_spread_m_ = std::max(0.01, declare_parameter<double>("max_initial_spread_m", 0.10));
+     reset_jump_threshold_m_ = std::max(0.10, declare_parameter<double>("reset_jump_threshold_m", 1.0));
+-    required_prearm_setpoints_ = std::max<int>(1, declare_parameter<int>("required_prearm_setpoints", 20));
++    required_prearm_setpoints_ = std::max<int>(20, declare_parameter<int>("required_prearm_setpoints", 20));
++
++    if (!std::isfinite(get_parameter("target_height_m").as_double()) ||
++      !std::isfinite(get_parameter("max_position_age_sec").as_double()) ||
++      !std::isfinite(get_parameter("max_initial_spread_m").as_double()) ||
++      !std::isfinite(get_parameter("reset_jump_threshold_m").as_double()))
++    {
++      throw std::invalid_argument("悬停参数必须为有限数值");
++    }
+ 
+     rclcpp::QoS px4_qos(rclcpp::KeepLast(10));
+     px4_qos.best_effort();
+@@ -39,6 +50,23 @@
+     local_position_sub_ = create_subscription<px4_msgs::msg::VehicleLocalPosition>(
+       "/fmu/out/vehicle_local_position_v1", px4_qos,
+       std::bind(&RelativeTakeoffTargetDryRun::localPositionCallback, this, _1));
++    status_sub_ = create_subscription<px4_msgs::msg::VehicleStatus>(
++      "/fmu/out/vehicle_status_v1", px4_qos,
++      [this](px4_msgs::msg::VehicleStatus::SharedPtr msg) {
++        if (status_received_ && msg->timestamp <= status_.timestamp) return;
++        status_ = *msg;
++        status_received_ = true;
++        last_status_receive_ = SteadyClock::now();
++      });
++    land_sub_ = create_subscription<px4_msgs::msg::VehicleLandDetected>(
++      "/fmu/out/vehicle_land_detected", px4_qos,
++      [this](px4_msgs::msg::VehicleLandDetected::SharedPtr msg) {
++        if (msg->timestamp <= last_land_timestamp_) return;
++        last_land_timestamp_ = msg->timestamp;
++        landed_ = msg->landed;
++        land_received_ = true;
++        last_land_receive_ = SteadyClock::now();
++      });
+     offboard_mode_pub_ = create_publisher<px4_msgs::msg::OffboardControlMode>(
+       "/fmu/in/offboard_control_mode", px4_qos);
+     trajectory_setpoint_pub_ = create_publisher<px4_msgs::msg::TrajectorySetpoint>(
+@@ -50,7 +78,7 @@
+     keyboard_thread_ = std::thread(&RelativeTakeoffTargetDryRun::keyboardLoop, this);
+     timer_ = create_wall_timer(50ms, std::bind(&RelativeTakeoffTargetDryRun::timerCallback, this));
+ 
+-    RCLCPP_WARN(get_logger(), "DRY-RUN：不会发布位置控制命令，但会在确认后发送 ARM。");
++    RCLCPP_WARN(get_logger(), "悬停控制：按 s 后预发送，等待 Offboard 确认后请求 ARM；q 退出且不代替降落。");
+     RCLCPP_INFO(get_logger(), "稳定采集启动位置后，目标为当前位置正上方 %.2f m。", target_height_m_);
+     RCLCPP_INFO(get_logger(), "按 s 确认目标并自动发送 ARM；按 r 重新采集；按 q 退出。");
+   }
+@@ -97,10 +125,67 @@
+     }
+   }
+ 
++  using SteadyClock = std::chrono::steady_clock;
++  enum class ControlPhase { Standby, Prestream, WaitOffboard, WaitArm, Holding, Aborted };
++
++  static double elapsed(SteadyClock::time_point since)
++  {
++    return std::chrono::duration<double>(SteadyClock::now() - since).count();
++  }
++
+   bool positionFresh() const
+   {
+-    return position_valid_ &&
+-      (now() - last_position_time_).seconds() <= max_position_age_sec_;
++    const double sample_age = now().seconds() - last_sample_timestamp_ / 1e6;
++    return position_received_ && position_valid_ && elapsed(last_position_receive_) <= max_position_age_sec_ &&
++      sample_age >= -0.05 && sample_age <= max_position_age_sec_;
++  }
++
++  bool statusFresh() const
++  {
++    const double age = now().seconds() - status_.timestamp / 1e6;
++    return status_received_ && elapsed(last_status_receive_) <= 1.0 &&
++      age >= -0.05 && age <= 1.0 && !status_.failsafe;
++  }
++
++  bool disarmed() const
++  {
++    return statusFresh() && status_.arming_state == px4_msgs::msg::VehicleStatus::ARMING_STATE_DISARMED;
++  }
++
++  bool offboard() const
++  {
++    return status_.nav_state == px4_msgs::msg::VehicleStatus::NAVIGATION_STATE_OFFBOARD;
++  }
++
++  bool landed() const
++  {
++    // The measured PX4 landing topic is 1 Hz. Allow one delayed update.
++    const double age = now().seconds() - last_land_timestamp_ / 1e6;
++    return land_received_ && elapsed(last_land_receive_) <= 2.0 &&
++      age >= -0.05 && age <= 2.0 && landed_;
++  }
++
++  bool controlling() const
++  {
++    return phase_ != ControlPhase::Standby && phase_ != ControlPhase::Aborted;
++  }
++
++  void abortControl(const char *reason)
++  {
++    if (phase_ == ControlPhase::Aborted) return;
++    phase_ = ControlPhase::Aborted;
++    confirmed_ = false;
++    arm_after_confirm_ = false;
++    RCLCPP_ERROR(get_logger(), "%s；停止设定值，需接管并在落地上锁后按 r。", reason);
++  }
++
++  void clearSamples()
++  {
++    stable_count_ = 0;
++    sum_x_ = sum_y_ = sum_z_ = 0.0;
++    min_x_ = min_y_ = min_z_ = 0.0;
++    max_x_ = max_y_ = max_z_ = 0.0;
++    target_initialized_ = false;
+   }
+ 
+   static float nanValue()
+@@ -122,8 +207,8 @@
+     cmd.param2 = param2;
+     cmd.target_system = 1;
+     cmd.target_component = 1;
+-    cmd.source_system = 1;
+-    cmd.source_component = 1;
++    cmd.source_system = 245;
++    cmd.source_component = 191;
+     cmd.from_external = true;
+     vehicle_command_pub_->publish(cmd);
+   }
+@@ -158,7 +243,7 @@
+     setpoint.position = {
+       static_cast<float>(target_x_),
+       static_cast<float>(target_y_),
+-      static_cast<float>(target_z_)
++      static_cast<float>(phase_ == ControlPhase::Holding ? target_z_ : initial_z_)
+     };
+     setpoint.velocity = {nanValue(), nanValue(), nanValue()};
+     setpoint.acceleration = {nanValue(), nanValue(), nanValue()};
+@@ -169,46 +254,40 @@
+ 
+   void resetCapture()
+   {
+-    target_initialized_ = false;
++    clearSamples();
+     confirmed_ = false;
+-    stable_count_ = 0;
+-    sum_x_ = sum_y_ = sum_z_ = 0.0;
+-    min_x_ = min_y_ = min_z_ = 0.0;
+-    max_x_ = max_y_ = max_z_ = 0.0;
++    consecutive_good_setpoints_ = 0;
++    offboard_requested_ = false;
++    arm_after_confirm_ = false;
++    have_previous_ = false;
++    phase_ = ControlPhase::Standby;
+   }
+ 
+   void localPositionCallback(const px4_msgs::msg::VehicleLocalPosition::SharedPtr msg)
+   {
++    // A duplicate/replayed sample cannot refresh receipt time or startup counts.
++    if (msg->timestamp_sample <= last_sample_timestamp_) return;
++    const double sample_age = now().seconds() - msg->timestamp_sample / 1e6;
++    if (sample_age < -0.05 || sample_age > max_position_age_sec_) return;
++    const bool gap = position_received_ && elapsed(last_position_receive_) > max_position_age_sec_;
++    last_sample_timestamp_ = msg->timestamp_sample;
+     position_received_ = true;
+-  last_position_time_ = now();
+-
+-  last_xy_valid_ = msg->xy_valid;
+-  last_z_valid_ = msg->z_valid;
+-  last_dead_reckoning_ = msg->dead_reckoning;
+-
+-  position_valid_ =
+-    msg->xy_valid &&
+-    msg->z_valid &&
+-    !msg->dead_reckoning &&
+-    std::isfinite(msg->x) &&
+-    std::isfinite(msg->y) &&
+-    std::isfinite(msg->z);
+-
+-  RCLCPP_INFO_THROTTLE(
+-    get_logger(), *get_clock(), 1000,
+-    "VehicleLocalPosition: xy_valid=%d, z_valid=%d, "
+-    "dead_reckoning=%d, xyz=(%.3f, %.3f, %.3f)",
+-    static_cast<int>(msg->xy_valid),
+-    static_cast<int>(msg->z_valid),
+-    static_cast<int>(msg->dead_reckoning),
+-    static_cast<double>(msg->x),
+-    static_cast<double>(msg->y),
+-    static_cast<double>(msg->z));
+-
+-  if (!position_valid_) {
+-    stable_count_ = 0;
+-    return;
+-  }
++    last_position_time_ = now();
++    last_position_receive_ = SteadyClock::now();
++    position_valid_ = msg->xy_valid && msg->z_valid && !msg->dead_reckoning &&
++      std::isfinite(msg->heading) &&
++      std::isfinite(msg->x) && std::isfinite(msg->y) && std::isfinite(msg->z);
++    const bool reset = have_previous_ &&
++      (msg->xy_reset_counter != xy_reset_counter_ || msg->z_reset_counter != z_reset_counter_ ||
++       msg->heading_reset_counter != heading_reset_counter_);
++    xy_reset_counter_ = msg->xy_reset_counter;
++    z_reset_counter_ = msg->z_reset_counter;
++    heading_reset_counter_ = msg->heading_reset_counter;
++    if (!position_valid_ || gap || reset) {
++      clearSamples();
++      if (controlling()) abortControl("位置失效、断流或 EKF 坐标重置");
++      if (!position_valid_ || phase_ == ControlPhase::Aborted) return;
++    }
+ 
+     current_x_ = msg->x;
+     current_y_ = msg->y;
+@@ -222,7 +301,11 @@
+         std::pow(current_z_ - previous_z_, 2.0));
+       if (target_initialized_ && jump > reset_jump_threshold_m_) {
+         RCLCPP_ERROR(get_logger(), "检测到位置跳变 %.2f m，旧目标作废。", jump);
+-        resetCapture();
++        clearSamples();
++        if (controlling()) {
++          abortControl("定位跳变，禁止重新生成上升目标");
++          return;
++        }
+       }
+     }
+     previous_x_ = current_x_;
+@@ -230,9 +313,18 @@
+     previous_z_ = current_z_;
+     have_previous_ = true;
+ 
++    if (phase_ == ControlPhase::Aborted) return;
+     if (target_initialized_) return;
++    if (!disarmed() || !landed() || !msg->v_xy_valid || !msg->v_z_valid ||
++      !std::isfinite(msg->vx) || !std::isfinite(msg->vy) || !std::isfinite(msg->vz) ||
++      std::hypot(std::hypot(msg->vx, msg->vy), msg->vz) > 0.2)
++    {
++      clearSamples();
++      return;
++    }
+ 
+     if (stable_count_ == 0) {
++      initial_heading_sample_ = current_yaw_;
+       min_x_ = max_x_ = current_x_;
+       min_y_ = max_y_ = current_y_;
+       min_z_ = max_z_ = current_z_;
+@@ -248,7 +340,9 @@
+     ++stable_count_;
+ 
+     const double spread = std::max({max_x_ - min_x_, max_y_ - min_y_, max_z_ - min_z_});
+-    if (spread > max_initial_spread_m_) {
++    const double heading_change = std::abs(std::remainder(
++      current_yaw_ - initial_heading_sample_, 2.0 * std::acos(-1.0)));
++    if (spread > max_initial_spread_m_ || heading_change > 0.1) {
+       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000,
+         "启动位置不稳定：窗口变化 %.3f m，重新采集。", spread);
+       stable_count_ = 0;
+@@ -278,148 +372,72 @@
+       return;
+     }
+ 
+-    // 每次定时器只读取一次按键请求，避免多个分支重复exchange。
+     const bool confirm_now = confirm_requested_.exchange(false);
+-
+     if (recapture_requested_.exchange(false)) {
+-      resetCapture();
++      if (disarmed() && landed()) {
++        resetCapture();
++        RCLCPP_INFO(get_logger(), "重新采集起点");
++      } else {
++        RCLCPP_WARN(get_logger(), "r 仅在状态新鲜、落地且上锁时可用");
++      }
++    }
++    if (phase_ == ControlPhase::Aborted) return;
++    if (!positionFresh() || !statusFresh()) {
++      if (controlling()) abortControl("位置或飞控状态失效");
++      else clearSamples();
++      return;
++    }
++    const bool armed = status_.arming_state == px4_msgs::msg::VehicleStatus::ARMING_STATE_ARMED;
++    if (controlling() && (count_publishers("/fmu/in/trajectory_setpoint") > 1 ||
++      count_publishers("/fmu/in/offboard_control_mode") > 1))
++    {
++      abortControl("检测到其他设定值发布器");
++      return;
++    }
++    if (phase_ == ControlPhase::Standby) {
++      if (!disarmed() || !landed()) { clearSamples(); return; }
++      if (!target_initialized_ || !confirm_now) return;
++      if (offboard()) {
++        RCLCPP_WARN(get_logger(), "启动前先通过遥控器退出已有 Offboard");
++        return;
++      }
++      confirmed_ = true;
+       consecutive_good_setpoints_ = 0;
+-      offboard_requested_ = false;
+-      arm_after_confirm_ = false;
+-
+-      RCLCPP_WARN(
+-        get_logger(),
+-        "已清除目标，重新采集当前位置。");
+-    }
+-
+-    // 时间仍为0，说明回调函数一次都没有收到位置消息。
+-    if (last_position_time_.nanoseconds() == 0) {
+-      consecutive_good_setpoints_ = 0;
+-
+-      if (confirm_now) {
+-        RCLCPP_ERROR(
+-          get_logger(),
+-          "尚未收到 /fmu/out/vehicle_local_position，不能确认。");
+-      }
+-
+-      RCLCPP_WARN_THROTTLE(
+-        get_logger(),
+-        *get_clock(),
+-        1000,
+-        "尚未收到 /fmu/out/vehicle_local_position。");
+-
+-      return;
+-    }
+-
+-    const double position_age_sec =
+-      (now() - last_position_time_).seconds();
+-
+-    // 收到过消息，但最近一条消息已经超时。
+-    if (position_age_sec > max_position_age_sec_) {
+-      consecutive_good_setpoints_ = 0;
+-
+-      if (confirm_now) {
+-        RCLCPP_ERROR(
+-          get_logger(),
+-          "本地位置已超时，不能确认：age=%.3f s，限制=%.3f s。",
+-          position_age_sec,
+-          max_position_age_sec_);
+-      }
+-
+-      RCLCPP_WARN_THROTTLE(
+-        get_logger(),
+-        *get_clock(),
+-        1000,
+-        "本地位置超时：age=%.3f s，限制=%.3f s。",
+-        position_age_sec,
+-        max_position_age_sec_);
+-
+-      return;
+-    }
+-
+-    // 消息时间正常，但xy_valid、z_valid、dead_reckoning
+-    // 或坐标有限性检查没有通过。
+-    if (!position_valid_) {
+-      consecutive_good_setpoints_ = 0;
+-
+-      if (confirm_now) {
+-        RCLCPP_ERROR(
+-          get_logger(),
+-          "已收到本地位置，但有效性标志不满足，不能确认。");
+-      }
+-
+-      RCLCPP_WARN_THROTTLE(
+-        get_logger(),
+-        *get_clock(),
+-        1000,
+-        "已收到本地位置，但 xy_valid/z_valid/dead_reckoning "
+-        "或坐标有限性检查未通过。");
+-
+-      return;
+-    }
+-
+-    // 有效位置回调会负责累积启动位置样本。
+-    if (!target_initialized_) {
+-      if (confirm_now) {
+-        RCLCPP_WARN(
+-          get_logger(),
+-          "目标尚未锁定，不能确认。");
+-      }
+-
+-      RCLCPP_INFO_THROTTLE(
+-        get_logger(),
+-        *get_clock(),
+-        1000,
+-        "采集启动位置：%d/%d，当前NED=(%.3f, %.3f, %.3f)",
+-        stable_count_,
+-        required_stable_samples_,
+-        current_x_,
+-        current_y_,
+-        current_z_);
+-
+-      return;
+-    }
+-
+-    // 目标锁定后才发布设定值，避免发布尚未初始化的零坐标。
++      phase_ = ControlPhase::Prestream;
++      phase_start_ = SteadyClock::now();
++    }
++    if (phase_ == ControlPhase::Prestream) {
++      if (!disarmed() || !landed()) { abortControl("预发送期间地面状态改变"); return; }
++      if (++consecutive_good_setpoints_ >= required_prearm_setpoints_ && elapsed(phase_start_) >= 1.1) {
++        requestOffboardMode();
++        phase_ = ControlPhase::WaitOffboard;
++        phase_start_ = SteadyClock::now();
++        mode_request_status_receive_ = last_status_receive_;
++      }
++    } else if (phase_ == ControlPhase::WaitOffboard) {
++      if (!disarmed()) { abortControl("等待模式期间解锁状态改变"); return; }
++      if (offboard() && last_status_receive_ > mode_request_status_receive_ && status_.pre_flight_checks_pass) {
++        requestArm();
++        phase_ = ControlPhase::WaitArm;
++        phase_start_ = SteadyClock::now();
++        arm_request_status_receive_ = last_status_receive_;
++      } else if (elapsed(phase_start_) > 5.0) {
++        abortControl("Offboard 确认超时或飞控预飞行检查未通过"); return;
++      }
++    } else if (phase_ == ControlPhase::WaitArm) {
++      if (!offboard()) { abortControl("解锁等待期间已退出 Offboard"); return; }
++      if (armed && last_status_receive_ > arm_request_status_receive_) {
++        phase_ = ControlPhase::Holding;
++        RCLCPP_WARN(get_logger(), "Offboard 与解锁均已确认，开始上升并悬停");
++      } else if (elapsed(phase_start_) > 5.0) {
++        abortControl("等待解锁确认超时"); return;
++      }
++    } else if (phase_ == ControlPhase::Holding && (!armed || !offboard())) {
++      abortControl("飞控已上锁或操作员切换模式"); return;
++    }
+     publishControlSetpoint();
+-    ++consecutive_good_setpoints_;
+-
+-    if (confirm_now) {
+-      confirmed_ = true;
+-      arm_after_confirm_ = true;
+-
+-      RCLCPP_WARN(
+-        get_logger(),
+-        "已确认目标NED=(%.3f, %.3f, %.3f)，yaw=%.3f rad；"
+-        "将先请求 Offboard，再发送 ARM。",
+-        target_x_,
+-        target_y_,
+-        target_z_,
+-        static_cast<double>(hold_yaw_));
+-    }
+-
+-    // 只有按s确认且已连续发送足够设定值后，才请求Offboard。
+-    if (
+-      confirmed_ &&
+-      !offboard_requested_ &&
+-      consecutive_good_setpoints_ >= required_prearm_setpoints_)
+-    {
+-      requestOffboardMode();
+-    }
+-
+-    if (
+-      arm_after_confirm_ &&
+-      offboard_requested_ &&
+-      consecutive_good_setpoints_ >= required_prearm_setpoints_)
+-    {
+-      arm_after_confirm_ = false;
+-      requestArm();
+-
+-      RCLCPP_WARN(
+-        get_logger(),
+-        "已发送 ARM 命令，若未解锁请检查 PX4 系统健康状态。");
+-    }
+-
++
++    const double position_age_sec = now().seconds() - last_sample_timestamp_ / 1e6;
+     const double dx = target_x_ - current_x_;
+     const double dy = target_y_ - current_y_;
+     const double dz = target_z_ - current_z_;
+@@ -444,6 +462,16 @@
+       target_z_,
+       error);
+   }
++  ControlPhase phase_{ControlPhase::Standby};
++  px4_msgs::msg::VehicleStatus status_{};
++  bool status_received_{false}, land_received_{false}, landed_{false};
++  uint64_t last_sample_timestamp_{0}, last_land_timestamp_{0};
++  uint8_t xy_reset_counter_{0}, z_reset_counter_{0}, heading_reset_counter_{0};
++  SteadyClock::time_point last_position_receive_{}, last_status_receive_{}, last_land_receive_{};
++  SteadyClock::time_point phase_start_{}, mode_request_status_receive_{}, arm_request_status_receive_{};
++  rclcpp::Subscription<px4_msgs::msg::VehicleStatus>::SharedPtr status_sub_;
++  rclcpp::Subscription<px4_msgs::msg::VehicleLandDetected>::SharedPtr land_sub_;
++
+   double target_height_m_{2.0};
+   double max_position_age_sec_{0.30};
+   int required_stable_samples_{40};
+@@ -468,6 +496,7 @@
+   double initial_x_{0.0}, initial_y_{0.0}, initial_z_{0.0};
+   double target_x_{0.0}, target_y_{0.0}, target_z_{0.0};
+   float current_yaw_{0.0F}, hold_yaw_{0.0F};
++  double initial_heading_sample_{0.0};
+ 
+   int stable_count_{0};
+   int consecutive_good_setpoints_{0};

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=D435i 与飞控融合轨迹
+Comment=清空显示历史并打开双轨迹 RViz，蓝色为 D435i VINS，红色为 PX4 融合结果
+Exec=/home/he/.local/bin/d435i-px4-rviz
+TryExec=/home/he/.local/bin/d435i-px4-rviz
+Icon=rviz2
+Terminal=false
+StartupNotify=false
+Categories=Science;Robotics;

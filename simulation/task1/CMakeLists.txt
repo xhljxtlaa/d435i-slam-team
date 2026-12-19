@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.16)
+project(course_task1_sitl)
+set(CMAKE_CXX_STANDARD 17)
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(px4_msgs REQUIRED)
+add_executable(px4_position_hold_guarded course_hover.cpp)
+ament_target_dependencies(px4_position_hold_guarded rclcpp px4_msgs)

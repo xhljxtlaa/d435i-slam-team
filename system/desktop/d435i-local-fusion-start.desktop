@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=启动本机 D435i-PX4 融合
+Comment=启动本机相机、VINS、串口DDS和地面桥接，并打开轨迹窗口
+Exec=/home/he/.local/bin/d435i-local-fusion start
+TryExec=/home/he/.local/bin/d435i-local-fusion
+Icon=camera-photo
+Terminal=true
+Categories=Science;Robotics;

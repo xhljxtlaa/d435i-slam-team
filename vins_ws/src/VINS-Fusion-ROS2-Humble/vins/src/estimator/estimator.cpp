@@ -21,7 +21,7 @@ Estimator::Estimator(): f_manager{Rs}
 
 Estimator::~Estimator()
 {
-    if (MULTIPLE_THREAD)
+    if (processThread.joinable())
     {
         processThread.join();
         printf("join thread \n");
@@ -312,7 +312,7 @@ bool Estimator::IMUAvailable(double t)
 
 void Estimator::processMeasurements()
 {
-    while (1)
+    while (rclcpp::ok())
     {
         // cout << "[processMeasurements]  loop - start" << endl;
 
@@ -324,7 +324,7 @@ void Estimator::processMeasurements()
             feature = featureBuf.front();
             curTime = feature.first + td;
             // std::cout << "t0: " << std::fixed << curTime << std::endl;
-            while(1)
+            while(rclcpp::ok())
             {
                 if ((!USE_IMU  || IMUAvailable(feature.first + td)))
                     break;
@@ -337,6 +337,8 @@ void Estimator::processMeasurements()
                     std::this_thread::sleep_for(dura);
                 }
             }
+            if (!rclcpp::ok())
+                return;
             // cout << "2" << endl;
             mBuf.lock();
             if(USE_IMU)

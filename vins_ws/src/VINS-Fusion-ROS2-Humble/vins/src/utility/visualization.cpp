@@ -55,6 +55,24 @@ void registerPub(rclcpp::Node::SharedPtr n)
     cameraposevisual.setLineWidth(0.01);
 }
 
+void shutdownPub()
+{
+    pub_estimator_reset.reset();
+    pub_latest_odometry.reset();
+    pub_path.reset();
+    pub_odometry.reset();
+    pub_point_cloud.reset();
+    pub_margin_cloud.reset();
+    pub_key_poses.reset();
+    pub_camera_pose.reset();
+    pub_current_camera_pose.reset();
+    pub_camera_pose_visual.reset();
+    pub_keyframe_pose.reset();
+    pub_keyframe_point.reset();
+    pub_extrinsic.reset();
+    pub_image_track.reset();
+}
+
 
 void pubEstimatorReset(double timestamp)
 {
